@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SmartBot AI — Brisbane Tradie Lead Generator</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #08090d; color: #e8eaf0; font-family: 'DM Mono', monospace; }
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-thumb { background: #1e2030; border-radius: 4px; }
+  select option { background: #161820; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+  .blink { animation: blink 1s infinite; display: inline-block; }
+  tr:hover td { background: rgba(255,255,255,0.015) !important; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useRef, useCallback } = React;
+
+const C = {
+  gold: "#D4A853", bg: "#08090d", bg2: "#0f1117", bg3: "#161820",
+  border: "#1e2030", text: "#e8eaf0", muted: "#5a5f7a",
+  green: "#3ecf8e", red: "#f06060", blue: "#5b8af0"
+};
+
+const TRADES = [
+  { key: "plumbers Brisbane",      label: "Plumber",     emoji: "🔧" },
+  { key: "electricians Brisbane",  label: "Electrician", emoji: "⚡" },
+  { key: "tilers Brisbane",        label: "Tiler",       emoji: "🪵" },
+  { key: "roofers Brisbane",       label: "Roofer",      emoji: "🏠" },
+  { key: "builders Brisbane",      label: "Builder",     emoji: "🏗️" },
+  { key: "HVAC Brisbane",          label: "HVAC",        emoji: "❄️" },
+  { key: "landscapers Brisbane",   label: "Landscaper",  emoji: "🌿" },
+  { key: "concreters Brisbane",    label: "Concreter",   emoji: "🪨" },
+];
+
+const BADGE = {
+  plumber: C.blue, electrician: C.gold, tiler: C.green,
+  roofer: C.red, builder: "#b478dc", hvac: "#50b4c8",
+  landscaper: "#7ecf3e", concreter: "#cf923e", tradie: C.muted
+};
+
+const STATUSES = ["Not called","No answer","Not interested","Follow up","Booked ✅"];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function Input({ type = "text", placeholder, value, onChange }) {
+  const [focus, setFocus] = React.useState(false);
+  return (
+    <input type={type} placeholder={placeholder} value={value} onChange={onChange}
+      onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+      style={{
+        width: "100%", background: C.bg3,
+        border: `1px solid ${focus ? C.gold : C.border}`,
+        color: C.text, fontFamily: "'DM Mono', monospace", fontSize: 13,
+        padding: "11px 14px", borderRadius: 8, outline: "none",
+        transition: "border-color 0.2s", boxSizing: "border-box"
+      }} />
+  );
+}
+
+function Sel({ value, onChange, options }) {
+  return (
+    <select value={value} onChange={onChange} style={{
+      width: "100%", background: C.bg3, border: `1px solid ${C.border}`,
+      color: C.text, fontFamily: "'DM Mono', monospace", fontSize: 13,
+      padding: "11px 14px", borderRadius: 8, outline: "none", boxSizing: "border-box"
+    }}>
+      {options.map(o => <option key={o.v} value={o.v} style={{ background: C.bg3 }}>{o.l}</option>)}
+    </select>
+  );
+}
+
+function Card({ step, title, desc, active, done, children }) {
+  return (
+    <div style={{
+      background: C.bg2,
+      border: `1px solid ${done ? C.green : active ? C.gold : C.border}`,
+      borderRadius: 12, padding: "22px 26px", marginBottom: 12, transition: "border-color 0.3s"
+    }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: children ? 18 : 0 }}>
+        <div style={{
+          width: 30, height: 30, borderRadius: "50%", flexShrink: 0,
+          fontSize: 12, fontWeight: 700,
+          background: done ? C.green : active ? C.gold : C.bg3,
+          border: `1px solid ${done ? C.green : active ? C.gold : C.border}`,
+          color: done || active ? "#000" : C.muted,
+          display: "flex", alignItems: "center", justifyContent: "center"
+        }}>{done ? "✓" : step}</div>
+        <div>
+          <div style={{ fontWeight: 700, fontSize: 14, color: C.text }}>{title}</div>
+          <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{desc}</div>
+        </div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function App() {
+  const [apifyKey, setApifyKey] = useState("");
+  const [apolloKey, setApolloKey] = useState("");
+  const [trades, setTrades] = useState(["plumbers Brisbane","electricians Brisbane","tilers Brisbane"]);
+  const [perTrade, setPerTrade] = useState("15");
+  const [minRating, setMinRating] = useState("4");
+  const [running, setRunning] = useState(false);
+  const [logs, setLogs] = useState([{ t:"00:00", m:"SmartBot Lead Engine v3 — ready to fire", c: C.blue }]);
+  const [leads, setLeads] = useState([]);
+  const [enriching, setEnriching] = useState(false);
+  const [enrichPct, setEnrichPct] = useState(0);
+  const [enrichMsg, setEnrichMsg] = useState("");
+  const [copied, setCopied] = useState(false);
+  const t0 = useRef(null);
+  const termRef = useRef(null);
+
+  const ts = () => {
+    const s = Math.floor((Date.now() - (t0.current || Date.now())) / 1000);
+    return `${String(Math.floor(s/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`;
+  };
+
+  const log = useCallback((m, c = C.blue) => {
+    setLogs(p => [...p, { t: ts(), m, c }]);
+    setTimeout(() => { if (termRef.current) termRef.current.scrollTop = 9999; }, 40);
+  }, []);
+
+  const toggleTrade = k => setTrades(p => p.includes(k) ? p.filter(x => x !== k) : [...p, k]);
+
+  const run = async () => {
+    if (!apifyKey.trim()) return alert("Enter your Apify API key in Step 1");
+    if (!trades.length) return alert("Select at least one trade");
+    setRunning(true); setLeads([]);
+    t0.current = Date.now();
+    setLogs([{ t:"00:00", m:"🚀 SmartBot Lead Engine firing...", c: C.gold }]);
+
+    const tradeMap = {};
+    TRADES.forEach(t => { if (trades.includes(t.key)) tradeMap[t.key] = t.label; });
+
+    try {
+      log(`${trades.length} trades | ${perTrade}/trade | min ${minRating}★`, C.gold);
+      log("Connecting to Apify — compass/crawler-google-places", C.blue);
+
+      const r1 = await fetch(
+        `https://api.apify.com/v2/acts/compass~crawler-google-places/runs?token=${apifyKey.trim()}`,
+        {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            searchStringsArray: trades,
+            locationQuery: "Brisbane, Queensland, Australia",
+            maxCrawledPlacesPerSearch: parseInt(perTrade),
+            language: "en"
+          })
+        }
+      );
+      if (!r1.ok) { const e = await r1.json(); throw new Error(e.error?.message || `HTTP ${r1.status}`); }
+      const d1 = await r1.json();
+      const runId = d1.data.id, dsId = d1.data.defaultDatasetId;
+      log(`Actor started ✓  ID: ${runId}`, C.green);
+
+      let status = "RUNNING", attempts = 0;
+      while (status === "RUNNING" || status === "READY") {
+        await sleep(6000); attempts++;
+        log(`Polling run... ${attempts * 6}s elapsed`, C.muted);
+        const rs = await (await fetch(`https://api.apify.com/v2/actor-runs/${runId}?token=${apifyKey.trim()}`)).json();
+        status = rs.data.status;
+        if (status === "SUCCEEDED") break;
+        if (status === "FAILED" || status === "ABORTED") throw new Error(`Run ${status}`);
+        if (attempts > 40) throw new Error("Timeout — check your Apify console");
+      }
+      log("Run SUCCEEDED ✅", C.green);
+
+      const raw = await (await fetch(
+        `https://api.apify.com/v2/datasets/${dsId}/items?token=${apifyKey.trim()}&clean=true&format=json`
+      )).json();
+      log(`${raw.length} raw results downloaded`, C.blue);
+
+      const mR = parseFloat(minRating) || 0;
+      const out = [];
+      for (const item of raw) {
+        if (!item.title) continue;
+        let trade = "Tradie";
+        for (const [k, v] of Object.entries(tradeMap)) {
+          const w = k.split(" ")[0].toLowerCase();
+          if ((item.categoryName||"").toLowerCase().includes(w) ||
+              (item.title||"").toLowerCase().includes(w.replace("s",""))) {
+            trade = v; break;
+          }
+        }
+        if (trade === "Tradie" && item.categoryName) {
+          const cn = item.categoryName.toLowerCase();
+          if (cn.includes("plumb")) trade = "Plumber";
+          else if (cn.includes("electr")) trade = "Electrician";
+          else if (cn.includes("til")) trade = "Tiler";
+          else if (cn.includes("roof")) trade = "Roofer";
+          else if (cn.includes("build")||cn.includes("construct")) trade = "Builder";
+          else if (cn.includes("hvac")||cn.includes("air")) trade = "HVAC";
+          else if (cn.includes("landscape")) trade = "Landscaper";
+          else if (cn.includes("concret")) trade = "Concreter";
+        }
+        const rating = parseFloat(item.totalScore) || 0;
+        if (mR > 0 && rating < mR) continue;
+        const addr = item.address || "";
+        const sm = addr.match(/,\s*([A-Za-z\s]+)\s+QLD/i);
+        out.push({
+          name: item.title, trade,
+          phone: item.phone || "",
+          email: "",
+          suburb: sm ? sm[1].trim() : (item.city || "Brisbane"),
+          rating: rating ? rating.toFixed(1) : "",
+          reviews: item.reviewsCount || 0,
+          website: item.website || "",
+          address: addr,
+          status: "Not called"
+        });
+      }
+      log(`✅ ${out.length} contacts | ${out.filter(l=>l.phone).length} phones | ${out.filter(l=>l.website).length} websites`, C.green);
+      setLeads(out);
+    } catch(e) {
+      log(`❌ ERROR: ${e.message}`, C.red);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const enrich = async () => {
+    if (!apolloKey.trim()) return alert("Add your Apollo API key in Step 2");
+    setEnriching(true); setEnrichPct(0); setEnrichMsg("");
+    const withSite = leads.filter(l => l.website);
+    let found = 0;
+    for (let i = 0; i < withSite.length; i++) {
+      const lead = withSite[i];
+      setEnrichMsg(`${i+1}/${withSite.length}: ${lead.name}`);
+      setEnrichPct(Math.round(((i+1)/withSite.length)*100));
+      try {
+        const domain = lead.website.replace(/^https?:\/\/(www\.)?/,"").split("/")[0];
+        const r = await fetch("https://api.apollo.io/v1/people/match", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Api-Key": apolloKey.trim() },
+          body: JSON.stringify({ organization_domain: domain, reveal_personal_emails: false })
+        });
+        if (r.ok) {
+          const d = await r.json();
+          if (d.person?.email) { lead.email = d.person.email; found++; setLeads(p => [...p]); }
+        }
+      } catch(_) {}
+      await sleep(1100);
+    }
+    setEnrichMsg(`✅ Done — ${found} emails found from ${withSite.length} contacts`);
+    setEnriching(false);
+  };
+
+  const updateStatus = (i, v) => setLeads(p => p.map((l, idx) => idx === i ? { ...l, status: v } : l));
+
+  const exportCSV = () => {
+    const rows = [
+      ["#","Business","Trade","Phone","Email","Suburb","Rating","Website","Status"],
+      ...leads.map((l,i) => [i+1, `"${l.name}"`, l.trade, l.phone, l.email, l.suburb, l.rating, `"${l.website}"`, l.status])
+    ];
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([rows.map(r=>r.join(",")).join("\n")], { type:"text/csv" }));
+    a.download = "smartbot-tradies.csv"; a.click();
+  };
+
+  const copyAll = () => {
+    navigator.clipboard.writeText(
+      leads.map((l,i) => `${i+1}. ${l.name} | ${l.trade} | ${l.phone||"—"} | ${l.email||"—"} | ${l.suburb}`).join("\n")
+    ).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
+  };
+
+  const rArr = leads.filter(l=>l.rating).map(l=>parseFloat(l.rating));
+  const avgR = rArr.length ? (rArr.reduce((a,b)=>a+b,0)/rArr.length).toFixed(1) : "—";
+
+  return (
+    <div style={{
+      background: C.bg, minHeight: "100vh", color: C.text,
+      fontFamily: "'DM Mono', monospace", padding: "0 0 80px",
+      backgroundImage: "linear-gradient(rgba(212,168,83,0.025) 1px,transparent 1px),linear-gradient(90deg,rgba(212,168,83,0.025) 1px,transparent 1px)",
+      backgroundSize: "40px 40px"
+    }}>
+      <div style={{ maxWidth: 920, margin: "0 auto", padding: "36px 20px" }}>
+
+        {/* Header */}
+        <div style={{ marginBottom: 40 }}>
+          <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: 3, color: C.gold, textTransform: "uppercase", marginBottom: 14, fontFamily: "'Syne', sans-serif" }}>
+            SmartBot AI Agency — Lead Engine
+          </div>
+          <div style={{ fontSize: "clamp(26px,4vw,44px)", fontWeight: 800, lineHeight: 1.1, marginBottom: 10, fontFamily: "'Syne', sans-serif" }}>
+            Brisbane Tradie<br/>
+            <span style={{ color: C.gold }}>Lead Generator</span>
+          </div>
+          <div style={{ color: C.muted, fontSize: 12, lineHeight: 1.8, maxWidth: 540 }}>
+            Apify scrapes Google Maps for phones → Apollo enriches owner emails → export-ready contact sheet. Zero manual work.
+          </div>
+        </div>
+
+        {/* Step 1 — Apify */}
+        <Card step="1" title="Apify API Key" desc="apify.com → Settings → Integrations → API tokens" active={!leads.length && !running} done={leads.length > 0}>
+          <div style={{ fontSize: 10, letterSpacing: 1.5, color: C.muted, textTransform: "uppercase", marginBottom: 8 }}>Your Apify Token</div>
+          <Input type="password" placeholder="apify_api_xxxxxxxxxxxxxxxxxxxx" value={apifyKey} onChange={e => setApifyKey(e.target.value)} />
+          <div style={{ fontSize: 11, color: C.muted, marginTop: 8, lineHeight: 1.7 }}>
+            Free at <a href="https://apify.com" target="_blank" rel="noreferrer" style={{ color: C.gold, textDecoration: "none" }}>apify.com</a> — ~$5 free credits = 200+ contacts. Token stays in your browser only.
+          </div>
+        </Card>
+
+        {/* Step 2 — Apollo */}
+        <Card step="2" title="Apollo API Key" desc="apollo.io → Settings → Integrations → API Keys  (50 free emails/month — optional)">
+          <div style={{ fontSize: 10, letterSpacing: 1.5, color: C.muted, textTransform: "uppercase", marginBottom: 8 }}>Your Apollo Key (skip to get phones only)</div>
+          <Input type="password" placeholder="apollo_api_xxxxxxxxxxxxxxxxxxxx" value={apolloKey} onChange={e => setApolloKey(e.target.value)} />
+          <div style={{ fontSize: 11, color: C.muted, marginTop: 8, lineHeight: 1.7 }}>
+            Free at <a href="https://apollo.io" target="_blank" rel="noreferrer" style={{ color: C.gold, textDecoration: "none" }}>apollo.io</a> — finds owner emails by domain. Skip and emails show as blank.
+          </div>
+        </Card>
+
+        {/* Step 3 — Trades */}
+        <Card step="3" title="Select Trades" desc="Pick which Brisbane trades to scrape">
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 8, marginBottom: 14 }}>
+            {TRADES.map(t => (
+              <button key={t.key} onClick={() => toggleTrade(t.key)} style={{
+                background: trades.includes(t.key) ? "rgba(212,168,83,0.12)" : C.bg3,
+                border: `1px solid ${trades.includes(t.key) ? C.gold : C.border}`,
+                color: trades.includes(t.key) ? C.gold : C.muted,
+                padding: "10px 8px", borderRadius: 8, cursor: "pointer",
+                textAlign: "center", fontSize: 11, fontFamily: "'DM Mono', monospace",
+                transition: "all 0.15s"
+              }}>
+                <div style={{ fontSize: 20, marginBottom: 4 }}>{t.emoji}</div>{t.label}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div>
+              <div style={{ fontSize: 10, letterSpacing: 1.5, color: C.muted, textTransform: "uppercase", marginBottom: 7 }}>Contacts per trade</div>
+              <Sel value={perTrade} onChange={e => setPerTrade(e.target.value)} options={[
+                { v:"10", l:"10 per trade" }, { v:"15", l:"15 per trade" },
+                { v:"20", l:"20 per trade" }, { v:"25", l:"25 per trade" }
+              ]} />
+            </div>
+            <div>
+              <div style={{ fontSize: 10, letterSpacing: 1.5, color: C.muted, textTransform: "uppercase", marginBottom: 7 }}>Min Google rating</div>
+              <Sel value={minRating} onChange={e => setMinRating(e.target.value)} options={[
+                { v:"0", l:"Any rating" }, { v:"3.5", l:"3.5+" },
+                { v:"4", l:"4.0+ (recommended)" }, { v:"4.5", l:"4.5+" }
+              ]} />
+            </div>
+          </div>
+        </Card>
+
+        {/* Step 4 — Fire */}
+        <Card step="4" title="Fire the Scraper" desc="Runs Apify Google Maps — 2–4 min — then enrich emails via Apollo">
+          <button onClick={run} disabled={running} style={{
+            width: "100%", padding: 17, borderRadius: 10,
+            background: running ? C.bg3 : C.gold, border: "none",
+            color: running ? C.muted : "#000", fontWeight: 800, fontSize: 15,
+            letterSpacing: 1, cursor: running ? "not-allowed" : "pointer",
+            textTransform: "uppercase", fontFamily: "'Syne', sans-serif",
+            transition: "all 0.2s", marginTop: 2
+          }}>
+            {running
+              ? <span>⏳ Scraping... <span className="blink">_</span></span>
+              : "🚀  Generate Leads"}
+          </button>
+        </Card>
+
+        {/* Terminal */}
+        {logs.length > 1 && (
+          <div ref={termRef} style={{
+            background: "#050507", border: `1px solid ${C.border}`, borderRadius: 10,
+            padding: "16px 20px", fontSize: 11, lineHeight: 2, maxHeight: 200,
+            overflowY: "auto", marginBottom: 14, fontFamily: "'DM Mono', monospace"
+          }}>
+            {logs.map((l, i) => (
+              <div key={i} style={{ display: "flex", gap: 12 }}>
+                <span style={{ color: C.muted, flexShrink: 0, minWidth: 36 }}>{l.t}</span>
+                <span style={{ color: l.c }}>{l.m}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Results */}
+        {leads.length > 0 && (
+          <>
+            {/* Stats */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 14 }}>
+              {[
+                { v: leads.length, l: "Contacts" },
+                { v: leads.filter(l=>l.phone).length, l: "Phones" },
+                { v: leads.filter(l=>l.email).length, l: "Emails" },
+                { v: avgR !== "—" ? avgR+" ★" : "—", l: "Avg Rating" },
+              ].map(s => (
+                <div key={s.l} style={{ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 10, padding: "14px 18px" }}>
+                  <div style={{ fontSize: 28, fontWeight: 800, color: C.gold, fontFamily: "'Syne', sans-serif" }}>{s.v}</div>
+                  <div style={{ fontSize: 10, color: C.muted, letterSpacing: 1, textTransform: "uppercase", marginTop: 3 }}>{s.l}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Apollo enrich */}
+            <div style={{ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 12, padding: "18px 24px", marginBottom: 14 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", rowGap: 10 }}>
+                <div style={{ width: 30, height: 30, borderRadius: "50%", background: C.blue, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14, flexShrink: 0 }}>✉</div>
+                <div style={{ flex: 1, minWidth: 160 }}>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>Email Enrichment — Apollo</div>
+                  <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>Finds verified owner emails for contacts with a website</div>
+                </div>
+                <button onClick={enrich} disabled={enriching} style={{
+                  padding: "9px 20px", borderRadius: 8, border: `1px solid ${C.blue}`,
+                  background: "rgba(91,138,240,0.1)", color: C.blue,
+                  fontFamily: "'DM Mono', monospace", fontSize: 12,
+                  cursor: enriching ? "not-allowed" : "pointer", whiteSpace: "nowrap"
+                }}>
+                  {enriching ? "⏳ Enriching..." : "⚡ Enrich Emails"}
+                </button>
+              </div>
+              {(enriching || enrichMsg) && (
+                <>
+                  <div style={{ background: C.bg3, borderRadius: 6, height: 3, marginTop: 12, overflow: "hidden" }}>
+                    <div style={{ height: "100%", background: C.blue, width: `${enrichPct}%`, transition: "width 0.4s" }} />
+                  </div>
+                  <div style={{ fontSize: 11, color: C.muted, marginTop: 7 }}>{enrichMsg}</div>
+                </>
+              )}
+            </div>
+
+            {/* Export row */}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, flexWrap: "wrap", gap: 10 }}>
+              <div style={{ fontWeight: 700, fontSize: 15, fontFamily: "'Syne', sans-serif" }}>Contact Sheet</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button onClick={exportCSV} style={{ padding: "8px 16px", borderRadius: 8, border: `1px solid ${C.green}`, background: "rgba(62,207,142,0.1)", color: C.green, fontFamily: "'DM Mono', monospace", fontSize: 11, cursor: "pointer" }}>⬇ Export CSV</button>
+                <button onClick={copyAll} style={{ padding: "8px 16px", borderRadius: 8, border: `1px solid ${C.gold}`, background: "rgba(212,168,83,0.1)", color: C.gold, fontFamily: "'DM Mono', monospace", fontSize: 11, cursor: "pointer" }}>
+                  {copied ? "✅ Copied" : "⎘ Copy All"}
+                </button>
+              </div>
+            </div>
+
+            {/* Table */}
+            <div style={{ overflowX: "auto", borderRadius: 10, border: `1px solid ${C.border}` }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
+                <thead>
+                  <tr style={{ background: C.bg3 }}>
+                    {["#","Business","Trade","Phone","Email","Suburb","Rating","Website","Status"].map(h => (
+                      <th key={h} style={{ padding: "11px 13px", textAlign: "left", fontSize: 9, letterSpacing: 1.5, textTransform: "uppercase", color: C.muted, fontWeight: 500, borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {leads.map((l, i) => {
+                    const bc = BADGE[l.trade.toLowerCase()] || C.muted;
+                    return (
+                      <tr key={i}>
+                        <td style={{ padding: "10px 13px", color: C.muted, borderBottom: `1px solid ${C.border}` }}>{i+1}</td>
+                        <td style={{ padding: "10px 13px", fontWeight: 600, maxWidth: 170, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", borderBottom: `1px solid ${C.border}` }}>{l.name}</td>
+                        <td style={{ padding: "10px 13px", borderBottom: `1px solid ${C.border}` }}>
+                          <span style={{ display: "inline-block", padding: "2px 9px", borderRadius: 20, fontSize: 9, background: `${bc}22`, color: bc }}>{l.trade}</span>
+                        </td>
+                        <td style={{ padding: "10px 13px", color: C.gold, fontWeight: 600, borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{l.phone || <span style={{ color: C.muted }}>—</span>}</td>
+                        <td style={{ padding: "10px 13px", borderBottom: `1px solid ${C.border}`, maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {l.email
+                            ? <a href={`mailto:${l.email}`} style={{ color: C.green, textDecoration: "none" }}>{l.email}</a>
+                            : <span style={{ color: C.muted }}>—</span>}
+                        </td>
+                        <td style={{ padding: "10px 13px", color: C.muted, borderBottom: `1px solid ${C.border}` }}>{l.suburb}</td>
+                        <td style={{ padding: "10px 13px", color: C.gold, borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{l.rating ? `${l.rating} ★` : <span style={{ color: C.muted }}>—</span>}</td>
+                        <td style={{ padding: "10px 13px", borderBottom: `1px solid ${C.border}`, maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {l.website
+                            ? <a href={l.website.startsWith("http") ? l.website : `https://${l.website}`} target="_blank" rel="noreferrer" style={{ color: C.blue, textDecoration: "none" }}>{l.website.replace(/^https?:\/\/(www\.)?/,"").substring(0,22)}...</a>
+                            : <span style={{ color: C.muted }}>—</span>}
+                        </td>
+                        <td style={{ padding: "10px 13px", borderBottom: `1px solid ${C.border}` }}>
+                          <select value={l.status} onChange={e => updateStatus(i, e.target.value)} style={{ background: C.bg3, border: `1px solid ${C.border}`, color: C.muted, fontFamily: "'DM Mono', monospace", fontSize: 10, padding: "3px 6px", borderRadius: 6, outline: "none" }}>
+                            {STATUSES.map(s => <option key={s} value={s} style={{ background: C.bg3 }}>{s}</option>)}
+                          </select>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
